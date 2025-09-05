@@ -1,0 +1,574 @@
+# 🚀 GUÍA COMPLETA DEL SISTEMA DE MONITOREO DE SALUD
+# Universidad de Monterrey - Proyecto Final de Integración
+
+## 📋 REQUISITOS PREVIOS
+
+### 1. SOFTWARE BASE REQUERIDO
+- **Docker Desktop** (versión 4.0+)
+- **Python** (versión 3.8+)
+- **Go** (versión 1.22+)
+- **Git** (opcional, para clonar repositorios)
+
+### 2. VERIFICACIÓN DE INSTALACIONES
+```bash
+# Verificar Docker
+docker --version
+docker-compose --version
+
+# Verificar Python
+python --version
+pip --version
+
+# Verificar Go
+go version
+```
+
+## 🐳 INICIALIZACIÓN DE DOCKER Y BASES DE DATOS
+
+### Paso 1: Iniciar Docker Desktop
+1. Abrir Docker Desktop
+2. Esperar a que esté completamente iniciado (ícono verde)
+3. Verificar que esté corriendo:
+```bash
+docker ps
+```
+
+### Paso 2: Inicializar Bases de Datos
+```bash
+# Navegar al directorio de inicialización
+cd Inicializacion
+
+# Iniciar todas las bases de datos
+docker-compose -f docker.yaml up -d
+
+# Verificar que estén corriendo
+docker ps
+```
+
+### Paso 3: Verificar Conexiones
+```bash
+# Verificar PostgreSQL (puerto 5432)
+docker exec -it my-postgres psql -U hoonigans -d "General information users" -c "\dt"
+
+# Verificar InfluxDB (puerto 8086)
+curl http://localhost:8086/health
+
+# Verificar Redis (puerto 6379)
+docker exec -it my-redis redis-cli ping
+```
+
+## 🐍 CONFIGURACIÓN DE PYTHON
+
+### Paso 1: Crear Entorno Virtual (Recomendado)
+```bash
+# Crear entorno virtual
+python -m venv venv
+
+# Activar entorno virtual
+# En Windows:
+venv\Scripts\activate
+# En Linux/Mac:
+source venv/bin/activate
+```
+
+### Paso 2: Instalar Dependencias de Microservicios
+
+#### AltaDeDatos (Puerto 5000)
+```bash
+cd microservicios/AltaDeDatos
+pip install -r requirements.txt
+```
+**Dependencias:**
+- Flask==2.3.3
+- redis==5.0.1
+- influxdb-client==1.38.0
+- requests==2.31.0
+- python-dotenv==1.0.0
+
+#### CalculoMetricas (Puerto 5001)
+```bash
+cd ../CalculoMetricas
+pip install -r requirements.txt
+```
+**Dependencias:**
+- Flask==2.3.3
+- influxdb-client==1.38.0
+- requests==2.31.0
+- python-dotenv==1.0.0
+
+#### Dashboards (Puerto 5002)
+```bash
+cd ../Dashboards
+pip install -r requirements.txt
+```
+**Dependencias:**
+- Flask==2.3.3
+- redis==5.0.1
+- influxdb-client==1.38.0
+- requests==2.31.0
+- python-dotenv==1.0.0
+- Flask-Cors==4.0.1
+- lxml==5.2.2
+
+#### InicioSesion (Puerto 5003)
+```bash
+cd ../InicioSesion
+pip install -r requirements.txt
+```
+**Dependencias:**
+- Flask==2.3.3
+- psycopg2-binary==2.9.7
+- requests==2.31.0
+- python-dotenv==1.0.0
+
+### Paso 3: Instalar Dependencias Adicionales
+```bash
+# Para scripts de simulación y llenado de datos
+pip install requests influxdb-client
+
+# Para pruebas del backend CRUD
+pip install requests
+```
+
+## 🔧 CONFIGURACIÓN DE GO
+
+### Paso 1: Verificar Instalación
+```bash
+go version
+# Debe mostrar Go 1.22 o superior
+```
+
+### Paso 2: Configurar Backend Administrador
+```bash
+cd "backend administrador"
+
+# Descargar dependencias
+go mod tidy
+
+# Compilar el servidor
+go build -o server.exe ./cmd/server
+```
+
+### Paso 3: Verificar Compilación
+```bash
+# Verificar que el ejecutable se creó
+ls server.exe
+
+# Probar ejecución (opcional)
+./server.exe
+# Presionar Ctrl+C para detener
+```
+
+## 🚀 INICIALIZACIÓN COMPLETA DEL SISTEMA
+
+### Opción A: Script Automático (Recomendado)
+```bash
+# Ejecutar script de inicialización completa
+iniciar_sistema_completo.bat
+```
+
+### Opción B: Inicialización Manual
+
+#### 1. Iniciar Bases de Datos
+```bash
+cd Inicializacion
+docker-compose -f docker.yaml up -d
+cd ..
+```
+
+#### 2. Iniciar Backend CRUD (Terminal 1)
+```bash
+cd "backend administrador"
+go build -o server.exe ./cmd/server
+./server.exe
+```
+
+#### 3. Iniciar Microservicios (Terminales 2-5)
+```bash
+# Terminal 2 - AltaDeDatos
+cd microservicios/AltaDeDatos
+python app.py
+
+# Terminal 3 - CalculoMetricas
+cd microservicios/CalculoMetricas
+python app.py
+
+# Terminal 4 - Dashboards
+cd microservicios/Dashboards
+python app.py
+
+# Terminal 5 - InicioSesion
+cd microservicios/InicioSesion
+python app.py
+```
+
+#### 4. Iniciar Simulador (Terminal 6)
+```bash
+python SimulacionSmartWatch_Microservicio.py
+```
+
+## 🔍 VERIFICACIÓN DEL SISTEMA
+
+### 1. Verificar Puertos Activos
+```bash
+# Verificar que todos los puertos estén en uso
+netstat -an | findstr ":5000"  # AltaDeDatos
+netstat -an | findstr ":5001"  # CalculoMetricas
+netstat -an | findstr ":5002"  # Dashboards
+netstat -an | findstr ":5003"  # InicioSesion
+netstat -an | findstr ":5004"  # Backend CRUD
+netstat -an | findstr ":5432"  # PostgreSQL
+netstat -an | findstr ":6379"  # Redis
+netstat -an | findstr ":8086"  # InfluxDB
+```
+
+### 2. Probar Endpoints de Salud
+```bash
+# Microservicios
+curl http://localhost:5000/health  # AltaDeDatos
+curl http://localhost:5001/health  # CalculoMetricas
+curl http://localhost:5002/health  # Dashboards
+curl http://localhost:5003/health  # InicioSesion
+
+# Backend CRUD
+curl http://localhost:5004/health
+```
+
+### 3. Acceder a Interfaces Web
+- **Inicio de Sesión**: http://localhost:5003/
+- **Dashboard Usuario**: http://localhost:5003/frontendUsuario.html
+- **Backend CRUD UI**: http://localhost:5004/
+- **InfluxDB UI**: http://localhost:8086/
+
+## 🧪 PRUEBAS DEL SISTEMA
+
+### 1. Pruebas de Backend CRUD
+```bash
+cd "backend administrador"
+python test_api.py
+```
+
+### 2. Pruebas de Microservicios
+```bash
+# Obtener datos actuales
+curl http://localhost:5002/api/current-vitals/20250831-5f21-4f32-8e12-28e441467a18
+
+# Obtener datos históricos
+curl http://localhost:5002/api/vitals-gps/20250831-5f21-4f32-8e12-28e441467a18
+```
+
+### 3. Verificar Flujo de Datos
+1. El simulador debe enviar datos cada 30 segundos
+2. Los datos deben aparecer en Redis e InfluxDB
+3. El dashboard debe actualizarse automáticamente
+
+## 🗄️ CONFIGURACIÓN DE BASES DE DATOS
+
+### PostgreSQL
+- **Puerto**: 5432
+- **Usuario**: hoonigans
+- **Contraseña**: 666
+- **Base de datos**: "General information users"
+- **Tabla principal**: users
+
+### InfluxDB
+- **Puerto**: 8086
+- **Usuario**: admin
+- **Contraseña**: Trodat74
+- **Organización**: my-org
+- **Buckets**: my_app_raw_data, my_app_processed_data
+
+### Redis
+- **Puerto**: 6379
+- **Sin autenticación**
+- **Persistencia**: AOF habilitado
+
+## 🚨 SOLUCIÓN DE PROBLEMAS COMUNES
+
+### Error: "Docker no está corriendo"
+```bash
+# Iniciar Docker Desktop
+# Esperar a que esté completamente iniciado
+docker ps
+```
+
+### Error: "Puerto ya en uso"
+```bash
+# Verificar qué proceso usa el puerto
+netstat -ano | findstr ":5000"
+
+# Matar proceso si es necesario
+taskkill /f /pid [PID]
+```
+
+### Error: "Módulo no encontrado" (Python)
+```bash
+# Verificar que estés en el entorno virtual correcto
+pip list
+
+# Reinstalar dependencias
+pip install -r requirements.txt
+```
+
+### Error: "go: command not found" (Go)
+```bash
+# Verificar instalación de Go
+go version
+
+# Si no está instalado, descargar desde: https://golang.org/dl/
+```
+
+### Error: "Conexión rechazada" (Bases de datos)
+```bash
+# Verificar que los contenedores estén corriendo
+docker ps
+
+# Reiniciar contenedores si es necesario
+docker-compose -f docker.yaml restart
+```
+
+## 📊 MONITOREO DEL SISTEMA
+
+### Logs de Microservicios
+- Cada microservicio muestra logs en su terminal
+- Buscar mensajes de error o advertencias
+- Verificar conexiones a bases de datos
+
+### Logs de Backend CRUD
+- Los logs se muestran en la consola
+- Verificar conexiones a PostgreSQL e InfluxDB
+- Monitorear requests HTTP
+
+### Estado de Bases de Datos
+```bash
+# Verificar contenedores
+docker ps
+
+# Ver logs de contenedores
+docker logs my-postgres
+docker logs my-influxdb
+docker logs my-redis
+```
+
+## 🔄 REINICIO DEL SISTEMA
+
+### Detener Todo
+```bash
+# Detener manualmente
+# Cerrar todas las terminales con Ctrl+C
+# Detener contenedores
+docker-compose -f docker.yaml down
+```
+
+### Reiniciar Todo
+```bash
+# Ejecutar script de inicialización completa
+iniciar_sistema_completo.bat
+```
+
+## 📝 NOTAS IMPORTANTES
+
+1. **Orden de Inicialización**: Siempre iniciar bases de datos antes que los servicios
+2. **Puertos**: Asegurarse de que no haya conflictos de puertos
+3. **Dependencias**: Instalar todas las dependencias antes de ejecutar
+4. **Entorno Virtual**: Usar entorno virtual de Python para evitar conflictos
+5. **Docker**: Mantener Docker Desktop corriendo durante toda la sesión
+6. **Logs**: Monitorear logs para detectar problemas temprano
+
+## 🎯 RESULTADO ESPERADO
+
+Después de seguir esta guía, deberías tener:
+- ✅ Docker corriendo con 3 bases de datos
+- ✅ Backend CRUD compilado y funcionando (puerto 5004)
+- ✅ 4 microservicios funcionando (puertos 5000-5003)
+- ✅ Simulador de reloj enviando datos
+- ✅ Dashboard web accesible
+- ✅ APIs respondiendo correctamente
+- ✅ Flujo completo de datos funcionando
+
+¡El sistema estará completamente operativo! 🎉
+
+## 🏗️ ARQUITECTURA DEL SISTEMA
+
+```
+┌─────────────────┐    ┌──────────────────┐    ┌─────────────────┐
+│   Reloj IoT     │───▶│  AltaDeDatos     │───▶│     Redis       │
+│  (Simulador)    │    │  (Puerto 5000)   │    │  (Puerto 6379)  │
+└─────────────────┘    └──────────────────┘    └─────────────────┘
+                                │
+                                ▼
+                       ┌──────────────────┐
+                       │   InfluxDB       │
+                       │ (Puerto 8086)    │
+                       └──────────────────┘
+                                │
+                                ▼
+                       ┌──────────────────┐    ┌─────────────────┐
+                       │ CalculoMetricas  │───▶│   InfluxDB      │
+                       │  (Puerto 5001)   │    │ (processed_data)│
+                       └──────────────────┘    └─────────────────┘
+                                │
+                                ▼
+                       ┌──────────────────┐    ┌─────────────────┐
+                       │    Dashboards    │◀───│  Frontend       │
+                       │  (Puerto 5002)   │    │ Usuario.html    │
+                       └──────────────────┘    └─────────────────┘
+                                ▲
+                                │
+                       ┌──────────────────┐
+                       │  InicioSesion    │
+                       │  (Puerto 5003)   │
+                       └──────────────────┘
+                                │
+                                ▼
+                       ┌──────────────────┐
+                       │   PostgreSQL     │
+                       │  (Puerto 5432)   │
+                       └──────────────────┘
+                                ▲
+                                │
+                       ┌──────────────────┐
+                       │  Backend CRUD    │
+                       │  (Puerto 5004)   │
+                       └──────────────────┘
+```
+
+## 📱 MICROSERVICIOS
+
+### 1. AltaDeDatos (Puerto 5000)
+**Función**: Recibe datos del reloj inteligente y los almacena en Redis e InfluxDB
+
+**Endpoints**:
+- `POST /vitals` - Recibir datos del reloj
+- `GET /vitals/<patient_id>` - Obtener datos de un paciente
+- `POST /sync` - Sincronización manual
+- `GET /health` - Estado del servicio
+
+### 2. CalculoMetricas (Puerto 5001)
+**Función**: Calcula métricas diarias y genera KPIs y análisis de riesgo
+
+**Endpoints**:
+- `POST /metrics/calculate` - Calcular métricas del día anterior
+- `POST /metrics/calculate/<patient_id>` - Calcular para paciente específico
+- `POST /metrics/batch` - Calcular para múltiples días
+- `GET /health` - Estado del servicio
+
+### 3. Dashboards (Puerto 5002)
+**Función**: Sirve datos al frontend en formatos JSON y XML
+
+**Endpoints**:
+- `GET /api/current-vitals/<patient_id>` - Datos actuales (JSON)
+- `GET /api/vitals-gps/<patient_id>` - Datos históricos Vitals/GPS (XML)
+- `GET /api/kpis-risk/<patient_id>` - Datos KPIs/Risk (XML)
+- `GET /health` - Estado del servicio
+
+### 4. InicioSesion (Puerto 5003)
+**Función**: Maneja autenticación y registro de usuarios
+
+**Endpoints**:
+- `GET /` - Página de inicio de sesión
+- `GET /register` - Página de registro
+- `POST /api/login` - Autenticación
+- `POST /api/register` - Registro de usuarios
+- `GET /health` - Estado del servicio
+
+### 5. Backend CRUD (Puerto 5004)
+**Función**: CRUD completo con acceso directo a bases de datos
+
+**Endpoints**:
+- `GET /api/users` - Listar todos los usuarios
+- `POST /api/users` - Crear nuevo usuario
+- `GET /api/users/{id}` - Obtener usuario específico
+- `PUT /api/users/{id}` - Actualizar usuario
+- `DELETE /api/users/{id}` - Eliminar usuario
+- `GET /api/gps?patient_id={id}&limit={n}` - Datos GPS
+- `GET /api/vitals?patient_id={id}&limit={n}` - Signos vitales
+- `GET /api/kpis?patient_id={id}&limit={n}` - KPIs de riesgo
+- `GET /api/dashboard?patient_id={id}` - Dashboard del usuario
+- `GET /health` - Health check del servicio
+
+## 🎨 FRONTEND
+
+### frontendUsuario.html
+- **Tecnologías**: Bootstrap 5, Highcharts, JavaScript
+- **Características**:
+  - Dashboard en tiempo real
+  - Gráficos interactivos
+  - Métricas actuales
+  - Actualización automática cada 30 segundos
+  - Diseño responsive y minimalista
+
+## 👤 USUARIOS DE PRUEBA
+
+### Usuario existente (desde init.sql)
+- **Email**: john.doe@example.com
+- **Contraseña**: hashed_password
+- **Patient ID**: 20250831-5f21-4f32-8e12-28e441467a18
+
+### Nuevo usuario
+- Registrarse en http://localhost:5003/register
+- El sistema generará automáticamente un nuevo patient_id
+
+## 📊 FLUJO DE DATOS
+
+1. **Reloj IoT** → Envía datos cada 30 segundos a **AltaDeDatos**
+2. **AltaDeDatos** → Almacena en **Redis** y sincroniza con **InfluxDB**
+3. **CalculoMetricas** → Procesa datos diariamente y genera KPIs/Risk
+4. **Dashboards** → Sirve datos al frontend en tiempo real
+5. **Frontend** → Muestra dashboard interactivo al usuario
+6. **Backend CRUD** → Acceso directo a todas las bases de datos
+
+## 🔐 SEGURIDAD
+
+- Contraseñas hasheadas con SHA-256
+- Autenticación basada en sesiones
+- Validación de datos en todos los endpoints
+- Manejo de errores y logging
+
+## 📈 MONITOREO
+
+- Logs detallados en todos los microservicios
+- Endpoints de salud (`/health`) para monitoreo
+- Actualización automática de datos cada 30 segundos
+- Procesamiento automático de métricas diarias a las 2:00 AM
+
+## 🚨 ALERTAS
+
+El sistema detecta automáticamente:
+- Frecuencia cardíaca alta (>100 bpm)
+- Presión arterial elevada (>140/90 mmHg)
+- Tiempo sedentario excesivo (>12 horas)
+- Scores de riesgo altos (>0.7)
+
+## 🔄 ESCALABILIDAD
+
+- Arquitectura de microservicios independientes
+- Cada servicio puede escalarse horizontalmente
+- Bases de datos separadas por función
+- APIs REST estándar para integración
+- Backend CRUD para operaciones directas y rápidas
+
+## 📚 DOCUMENTACIÓN ADICIONAL
+
+- [README_Sistema_Completo.md](README_Sistema_Completo.md) - Documentación técnica completa
+- [backend administrador/README_CRUD.md](backend%20administrador/README_CRUD.md) - Documentación del backend CRUD
+- [backend administrador/API_DOCUMENTATION.md](backend%20administrador/API_DOCUMENTATION.md) - Documentación de la API
+- [microservicios/*/README.md](microservicios/) - Documentación de cada microservicio
+
+## 🤝 CONTRIBUCIÓN
+
+1. Fork el proyecto
+2. Crear rama para feature (`git checkout -b feature/AmazingFeature`)
+3. Commit cambios (`git commit -m 'Add some AmazingFeature'`)
+4. Push a la rama (`git push origin feature/AmazingFeature`)
+5. Abrir Pull Request
+
+## 📄 LICENCIA
+
+Este proyecto es parte del sistema de monitoreo de salud de la Universidad de Monterrey.
+
+---
+
+**¡Sistema listo para usar!** 🎉
+
+Para cualquier duda o problema, consulta esta guía completa o revisa los logs del sistema.

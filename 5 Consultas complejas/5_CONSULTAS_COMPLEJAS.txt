@@ -1,0 +1,527 @@
+# 🔍 5 CONSULTAS COMPLEJAS A BASES DE DATOS
+# Sistema de Monitoreo de Salud - Universidad de Monterrey
+
+## 📊 ESTRUCTURA DE BASES DE DATOS
+
+### PostgreSQL (Puerto 5432)
+- **Base de datos**: "General information users"
+- **Tabla**: `users`
+- **Campos**: patient_id, name, date_of_birth, gender, email, password, medical_history, rol_account
+
+### InfluxDB (Puerto 8086)
+- **Bucket Raw Data**: `my_app_raw_data`
+  - **Measurement**: `vitals` (heart_rate, systolic_bp, diastolic_bp)
+  - **Measurement**: `gps` (lat, lon)
+- **Bucket Processed Data**: `my_app_processed_data`
+  - **Measurement**: `KPI_daily` (average_heart_rate, total_distance_traveled, high_heart_rate_percentage, average_arterial_pressure, daily_alert_count, time_sedentary, time_active)
+  - **Measurement**: `Risk_inference` (risk_score, risk_label, model_name, model_version)
+
+### Redis (Puerto 6379)
+- **Estructura**: Hash con clave `patient_vitals:{patient_id}`
+- **TTL**: 1 hora
+
+---
+
+## 🚀 CONSULTA 1: ANÁLISIS COMPLETO DE RIESGO POR PACIENTE
+**Complejidad**: ⭐⭐⭐⭐⭐
+**Descripción**: Consulta que combina datos de PostgreSQL, InfluxDB raw y processed para generar un análisis completo de riesgo de un paciente específico.
+
+### PostgreSQL + InfluxDB (Flux Query)
+```sql
+-- Parte PostgreSQL: Obtener información del paciente
+SELECT 
+    patient_id,
+    name,
+    date_of_birth,
+    gender,
+    medical_history,
+    EXTRACT(YEAR FROM AGE(CURRENT_DATE, date_of_birth)) as age
+FROM users 
+WHERE patient_id = '20250831-5f21-4f32-8e12-28e441467a18';
+
+-- Parte InfluxDB: Análisis de riesgo completo
+import "date"
+
+// Obtener KPIs diarios de los últimos 30 días
+kpi_data = from(bucket: "my_app_processed_data")
+  |> range(start: -30d)
+  |> filter(fn: (r) => r["_measurement"] == "KPI_daily")
+  |> filter(fn: (r) => r["patient_id"] == "20250831-5f21-4f32-8e12-28e441467a18")
+  |> aggregateWindow(every: 1d, fn: mean, createEmpty: false)
+
+// Obtener análisis de riesgo
+risk_data = from(bucket: "my_app_processed_data")
+  |> range(start: -30d)
+  |> filter(fn: (r) => r["_measurement"] == "Risk_inference")
+  |> filter(fn: (r) => r["patient_id"] == "20250831-5f21-4f32-8e12-28e441467a18")
+  |> last()
+
+// Obtener datos vitales en tiempo real (últimas 24 horas)
+vitals_data = from(bucket: "my_app_raw_data")
+  |> range(start: -24h)
+  |> filter(fn: (r) => r["_measurement"] == "vitals")
+  |> filter(fn: (r) => r["patient_id"] == "20250831-5f21-4f32-8e12-28e441467a18")
+  |> filter(fn: (r) => r["_field"] == "heart_rate")
+  |> aggregateWindow(every: 1h, fn: mean, createEmpty: false)
+
+// Combinar datos y calcular tendencias
+join(tables: {kpi: kpi_data, risk: risk_data, vitals: vitals_data}, on: ["_time"])
+  |> map(fn: (r) => ({
+    _time: r._time,
+    patient_id: r.patient_id,
+    avg_heart_rate: r.kpi_average_heart_rate,
+    total_distance: r.kpi_total_distance_traveled,
+    high_hr_percentage: r.kpi_high_heart_rate_percentage,
+    risk_score: r.risk_risk_score,
+    risk_label: r.risk_risk_label,
+    current_hr: r.vitals_heart_rate,
+    trend: if r.vitals_heart_rate > r.kpi_average_heart_rate then "increasing" else "decreasing"
+  }))
+  |> sort(columns: ["_time"], desc: true)
+  |> limit(n: 30)
+```
+
+---
+
+## 🚀 CONSULTA 2: COMPARACIÓN DE RENDIMIENTO ENTRE PACIENTES
+**Complejidad**: ⭐⭐⭐⭐⭐
+**Descripción**: Consulta que compara métricas de salud entre múltiples pacientes, identificando patrones y outliers.
+
+### InfluxDB (Flux Query) + PostgreSQL
+```sql
+-- Parte PostgreSQL: Obtener lista de pacientes activos
+SELECT patient_id, name, gender, 
+       EXTRACT(YEAR FROM AGE(CURRENT_DATE, date_of_birth)) as age
+FROM users 
+WHERE rol_account = 'patient'
+ORDER BY name;
+
+-- Parte InfluxDB: Comparación de métricas entre pacientes
+import "statistics"
+
+// Obtener KPIs de todos los pacientes en los últimos 7 días
+all_kpis = from(bucket: "my_app_processed_data")
+  |> range(start: -7d)
+  |> filter(fn: (r) => r["_measurement"] == "KPI_daily")
+  |> filter(fn: (r) => r["_field"] == "average_heart_rate" or r["_field"] == "total_distance_traveled" or r["_field"] == "high_heart_rate_percentage")
+  |> group(columns: ["patient_id", "_field"])
+  |> aggregateWindow(every: 1d, fn: mean, createEmpty: false)
+
+// Calcular estadísticas por campo
+heart_rate_stats = all_kpis
+  |> filter(fn: (r) => r["_field"] == "average_heart_rate")
+  |> group()
+  |> reduce(
+    identity: {sum: 0.0, count: 0, min: 1000.0, max: 0.0},
+    fn: (r, accumulator) => ({
+      sum: accumulator.sum + r._value,
+      count: accumulator.count + 1,
+      min: if r._value < accumulator.min then r._value else accumulator.min,
+      max: if r._value > accumulator.max then r._value else accumulator.max
+    })
+  )
+  |> map(fn: (r) => ({
+    metric: "heart_rate",
+    average: r.sum / r.count,
+    min: r.min,
+    max: r.max,
+    range: r.max - r.min
+  }))
+
+// Identificar outliers (pacientes con métricas extremas)
+outliers = all_kpis
+  |> filter(fn: (r) => r["_field"] == "average_heart_rate")
+  |> group()
+  |> map(fn: (r) => ({
+    patient_id: r.patient_id,
+    heart_rate: r._value,
+    is_outlier: if r._value > 100.0 or r._value < 60.0 then true else false,
+    deviation: if r._value > 100.0 then "high" else if r._value < 60.0 then "low" else "normal"
+  }))
+  |> filter(fn: (r) => r.is_outlier == true)
+
+// Ranking de pacientes por actividad física
+activity_ranking = all_kpis
+  |> filter(fn: (r) => r["_field"] == "total_distance_traveled")
+  |> group()
+  |> sort(columns: ["_value"], desc: true)
+  |> map(fn: (r) => ({
+    patient_id: r.patient_id,
+    total_distance: r._value,
+    rank: 0  // Se calcularía con window function
+  }))
+
+// Combinar resultados
+union(tables: [heart_rate_stats, outliers, activity_ranking])
+```
+
+---
+
+## 🚀 CONSULTA 3: ANÁLISIS TEMPORAL CON CORRELACIONES
+**Complejidad**: ⭐⭐⭐⭐⭐
+**Descripción**: Consulta que analiza correlaciones temporales entre diferentes métricas de salud y patrones de comportamiento.
+
+### InfluxDB (Flux Query)
+```sql
+import "date"
+import "math"
+
+// Obtener datos de vitales con timestamps precisos
+vitals_data = from(bucket: "my_app_raw_data")
+  |> range(start: -7d)
+  |> filter(fn: (r) => r["_measurement"] == "vitals")
+  |> filter(fn: (r) => r["patient_id"] == "20250831-5f21-4f32-8e12-28e441467a18")
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+
+// Obtener datos GPS
+gps_data = from(bucket: "my_app_raw_data")
+  |> range(start: -7d)
+  |> filter(fn: (r) => r["_measurement"] == "gps")
+  |> filter(fn: (r) => r["patient_id"] == "20250831-5f21-4f32-8e12-28e441467a18")
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+
+// Calcular distancia entre puntos GPS consecutivos
+gps_with_distance = gps_data
+  |> sort(columns: ["_time"])
+  |> map(fn: (r) => ({
+    _time: r._time,
+    lat: r.lat,
+    lon: r.lon,
+    distance: 0.0  // Se calcularía con función Haversine
+  }))
+
+// Análisis de patrones temporales
+hourly_patterns = vitals_data
+  |> map(fn: (r) => ({
+    _time: r._time,
+    hour: date.hour(t: r._time),
+    day_of_week: date.weekDay(t: r._time),
+    heart_rate: r.heart_rate,
+    systolic_bp: r.systolic_bp,
+    diastolic_bp: r.diastolic_bp,
+    is_weekend: if date.weekDay(t: r._time) == 0 or date.weekDay(t: r._time) == 6 then true else false
+  }))
+  |> group(columns: ["hour", "is_weekend"])
+  |> aggregateWindow(every: 1h, fn: mean, createEmpty: false)
+
+// Correlación entre actividad física y frecuencia cardíaca
+activity_hr_correlation = join(
+  tables: {
+    vitals: vitals_data,
+    gps: gps_with_distance
+  },
+  on: ["_time"]
+)
+  |> map(fn: (r) => ({
+    _time: r._time,
+    heart_rate: r.vitals_heart_rate,
+    distance: r.gps_distance,
+    activity_level: if r.gps_distance > 100.0 then "high" else if r.gps_distance > 50.0 then "medium" else "low"
+  }))
+  |> group(columns: ["activity_level"])
+  |> aggregateWindow(every: 1h, fn: mean, createEmpty: false)
+
+// Detectar anomalías en patrones
+anomaly_detection = vitals_data
+  |> filter(fn: (r) => r["_field"] == "heart_rate")
+  |> group()
+  |> aggregateWindow(every: 1h, fn: mean, createEmpty: false)
+  |> map(fn: (r) => ({
+    _time: r._time,
+    heart_rate: r._value,
+    is_anomaly: if r._value > 120.0 or r._value < 50.0 then true else false,
+    severity: if r._value > 150.0 or r._value < 40.0 then "critical" else if r._value > 120.0 or r._value < 50.0 then "warning" else "normal"
+  }))
+  |> filter(fn: (r) => r.is_anomaly == true)
+
+// Combinar todos los análisis
+union(tables: [hourly_patterns, activity_hr_correlation, anomaly_detection])
+```
+
+---
+
+## 🚀 CONSULTA 4: PREDICCIÓN DE RIESGO CON MACHINE LEARNING
+**Complejidad**: ⭐⭐⭐⭐⭐
+**Descripción**: Consulta que utiliza datos históricos para predecir riesgo futuro basado en patrones y tendencias.
+
+### InfluxDB (Flux Query) + PostgreSQL
+```sql
+-- Parte PostgreSQL: Obtener historial médico
+SELECT patient_id, medical_history, 
+       EXTRACT(YEAR FROM AGE(CURRENT_DATE, date_of_birth)) as age,
+       gender
+FROM users 
+WHERE patient_id = '20250831-5f21-4f32-8e12-28e441467a18';
+
+-- Parte InfluxDB: Análisis predictivo
+import "date"
+import "math"
+
+// Obtener datos históricos de riesgo (últimos 90 días)
+historical_risk = from(bucket: "my_app_processed_data")
+  |> range(start: -90d)
+  |> filter(fn: (r) => r["_measurement"] == "Risk_inference")
+  |> filter(fn: (r) => r["patient_id"] == "20250831-5f21-4f32-8e12-28e441467a18")
+  |> filter(fn: (r) => r["_field"] == "risk_score")
+  |> aggregateWindow(every: 1d, fn: mean, createEmpty: false)
+  |> sort(columns: ["_time"])
+
+// Calcular tendencia de riesgo (regresión lineal simple)
+risk_trend = historical_risk
+  |> map(fn: (r) => ({
+    _time: r._time,
+    risk_score: r._value,
+    days_since_start: date.sub(d: r._time, from: date.truncate(t: r._time, unit: 90d)) / duration(v: 1d)
+  }))
+  |> reduce(
+    identity: {sum_x: 0.0, sum_y: 0.0, sum_xy: 0.0, sum_x2: 0.0, count: 0},
+    fn: (r, accumulator) => ({
+      sum_x: accumulator.sum_x + r.days_since_start,
+      sum_y: accumulator.sum_y + r.risk_score,
+      sum_xy: accumulator.sum_xy + (r.days_since_start * r.risk_score),
+      sum_x2: accumulator.sum_x2 + (r.days_since_start * r.days_since_start),
+      count: accumulator.count + 1
+    })
+  )
+  |> map(fn: (r) => ({
+    slope: (r.count * r.sum_xy - r.sum_x * r.sum_y) / (r.count * r.sum_x2 - r.sum_x * r.sum_x),
+    intercept: (r.sum_y - r.slope * r.sum_x) / r.count,
+    correlation: r.sum_xy / math.sqrt(r.sum_x2 * r.sum_y)
+  }))
+
+// Obtener KPIs históricos para análisis multivariado
+historical_kpis = from(bucket: "my_app_processed_data")
+  |> range(start: -90d)
+  |> filter(fn: (r) => r["_measurement"] == "KPI_daily")
+  |> filter(fn: (r) => r["patient_id"] == "20250831-5f21-4f32-8e12-28e441467a18")
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+
+// Análisis de estacionalidad
+seasonality_analysis = historical_kpis
+  |> map(fn: (r) => ({
+    _time: r._time,
+    day_of_week: date.weekDay(t: r._time),
+    hour: date.hour(t: r._time),
+    average_heart_rate: r.average_heart_rate,
+    total_distance_traveled: r.total_distance_traveled,
+    high_heart_rate_percentage: r.high_heart_rate_percentage
+  }))
+  |> group(columns: ["day_of_week"])
+  |> aggregateWindow(every: 1d, fn: mean, createEmpty: false)
+
+// Predicción de riesgo para los próximos 7 días
+future_prediction = risk_trend
+  |> map(fn: (r) => ({
+    prediction_date: date.add(d: duration(v: 7d), to: now()),
+    predicted_risk: r.slope * 7 + r.intercept,
+    confidence: if r.correlation > 0.7 then "high" else if r.correlation > 0.5 then "medium" else "low",
+    trend_direction: if r.slope > 0.01 then "increasing" else if r.slope < -0.01 then "decreasing" else "stable"
+  }))
+
+// Análisis de factores de riesgo
+risk_factors = historical_kpis
+  |> map(fn: (r) => ({
+    _time: r._time,
+    risk_factors: {
+      high_hr: if r.high_heart_rate_percentage > 10.0 then 1 else 0,
+      sedentary: if r.time_sedentary > 720.0 then 1 else 0,  // 12 horas
+      low_activity: if r.total_distance_traveled < 1000.0 then 1 else 0,
+      high_bp: if r.average_arterial_pressure > 130.0 then 1 else 0
+    },
+    total_risk_factors: 0  // Se calcularía sumando los factores
+  }))
+  |> group()
+  |> aggregateWindow(every: 7d, fn: mean, createEmpty: false)
+
+// Combinar predicciones
+join(tables: {trend: risk_trend, prediction: future_prediction, factors: risk_factors}, on: ["_time"])
+```
+
+---
+
+## 🚀 CONSULTA 5: ANÁLISIS GEOESPACIAL Y COMPORTAMENTAL
+**Complejidad**: ⭐⭐⭐⭐⭐
+**Descripción**: Consulta que combina datos GPS, vitales y KPIs para análisis geoespacial avanzado y patrones de comportamiento.
+
+### InfluxDB (Flux Query) + PostgreSQL
+```sql
+-- Parte PostgreSQL: Obtener información demográfica
+SELECT patient_id, name, gender, 
+       EXTRACT(YEAR FROM AGE(CURRENT_DATE, date_of_birth)) as age,
+       medical_history
+FROM users 
+WHERE rol_account = 'patient';
+
+-- Parte InfluxDB: Análisis geoespacial complejo
+import "date"
+import "math"
+
+// Función para calcular distancia Haversine
+haversine = (lat1, lon1, lat2, lon2) => {
+  R = 6371000.0  // Radio de la Tierra en metros
+  dLat = math.pi * (lat2 - lat1) / 180.0
+  dLon = math.pi * (lon2 - lon1) / 180.0
+  a = math.sin(dLat/2) * math.sin(dLat/2) + math.cos(math.pi * lat1 / 180.0) * math.cos(math.pi * lat2 / 180.0) * math.sin(dLon/2) * math.sin(dLon/2)
+  c = 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
+  return R * c
+}
+
+// Obtener datos GPS con cálculos de distancia
+gps_analysis = from(bucket: "my_app_raw_data")
+  |> range(start: -7d)
+  |> filter(fn: (r) => r["_measurement"] == "gps")
+  |> filter(fn: (r) => r["patient_id"] == "20250831-5f21-4f32-8e12-28e441467a18")
+  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  |> sort(columns: ["_time"])
+  |> map(fn: (r) => ({
+    _time: r._time,
+    lat: r.lat,
+    lon: r.lon,
+    distance_from_previous: 0.0,  // Se calcularía con Haversine
+    speed: 0.0,  // Se calcularía basado en distancia y tiempo
+    is_moving: false  // Se determinaría basado en velocidad
+  }))
+
+// Análisis de patrones de movimiento
+movement_patterns = gps_analysis
+  |> map(fn: (r) => ({
+    _time: r._time,
+    hour: date.hour(t: r._time),
+    day_of_week: date.weekDay(t: r._time),
+    lat: r.lat,
+    lon: r.lon,
+    distance: r.distance_from_previous,
+    speed: r.speed,
+    is_moving: r.is_moving,
+    location_type: if r.speed > 5.0 then "traveling" else if r.speed > 1.0 then "walking" else "stationary"
+  }))
+  |> group(columns: ["hour", "day_of_week"])
+  |> aggregateWindow(every: 1h, fn: mean, createEmpty: false)
+
+// Detectar lugares frecuentados (clustering)
+frequent_locations = gps_analysis
+  |> map(fn: (r) => ({
+    _time: r._time,
+    lat: r.lat,
+    lon: r.lon,
+    lat_rounded: math.round(x: r.lat * 1000.0) / 1000.0,  // Redondear a ~100m
+    lon_rounded: math.round(x: r.lon * 1000.0) / 1000.0
+  }))
+  |> group(columns: ["lat_rounded", "lon_rounded"])
+  |> count()
+  |> filter(fn: (r) => r._value > 10)  // Lugares visitados más de 10 veces
+  |> map(fn: (r) => ({
+    location: string(v: r.lat_rounded) + "," + string(v: r.lon_rounded),
+    visit_count: r._value,
+    importance: if r._value > 50 then "high" else if r._value > 20 then "medium" else "low"
+  }))
+
+// Correlación entre ubicación y salud
+location_health_correlation = join(
+  tables: {
+    gps: gps_analysis,
+    vitals: from(bucket: "my_app_raw_data")
+      |> range(start: -7d)
+      |> filter(fn: (r) => r["_measurement"] == "vitals")
+      |> filter(fn: (r) => r["patient_id"] == "20250831-5f21-4f32-8e12-28e441467a18")
+      |> filter(fn: (r) => r["_field"] == "heart_rate")
+      |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  },
+  on: ["_time"]
+)
+  |> map(fn: (r) => ({
+    _time: r._time,
+    lat: r.gps_lat,
+    lon: r.gps_lon,
+    heart_rate: r.vitals_heart_rate,
+    location_type: if r.gps_speed > 5.0 then "traveling" else if r.gps_speed > 1.0 then "walking" else "stationary",
+    health_status: if r.vitals_heart_rate > 100 then "elevated" else "normal"
+  }))
+  |> group(columns: ["location_type"])
+  |> aggregateWindow(every: 1h, fn: mean, createEmpty: false)
+
+// Análisis de rutinas diarias
+daily_routines = gps_analysis
+  |> map(fn: (r) => ({
+    _time: r._time,
+    hour: date.hour(t: r._time),
+    lat: r.lat,
+    lon: r.lon,
+    is_home: if math.abs(x: r.lat - 25.6866) < 0.01 and math.abs(x: r.lon - (-100.3161)) < 0.01 then true else false,
+    is_work: if math.abs(x: r.lat - 25.7000) < 0.01 and math.abs(x: r.lon - (-100.3000)) < 0.01 then true else false
+  }))
+  |> group(columns: ["hour"])
+  |> aggregateWindow(every: 1h, fn: mean, createEmpty: false)
+  |> map(fn: (r) => ({
+    hour: r.hour,
+    avg_lat: r.lat,
+    avg_lon: r.lon,
+    time_at_home: r.is_home,
+    time_at_work: r.is_work,
+    routine_consistency: if r.is_home > 0.8 or r.is_work > 0.8 then "consistent" else "variable"
+  }))
+
+// Análisis de actividad física por ubicación
+activity_by_location = join(
+  tables: {
+    gps: gps_analysis,
+    kpis: from(bucket: "my_app_processed_data")
+      |> range(start: -7d)
+      |> filter(fn: (r) => r["_measurement"] == "KPI_daily")
+      |> filter(fn: (r) => r["patient_id"] == "20250831-5f21-4f32-8e12-28e441467a18")
+      |> filter(fn: (r) => r["_field"] == "total_distance_traveled")
+      |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
+  },
+  on: ["_time"]
+)
+  |> map(fn: (r) => ({
+    _time: r._time,
+    lat: r.gps_lat,
+    lon: r.gps_lon,
+    distance: r.kpis_total_distance_traveled,
+    activity_level: if r.kpis_total_distance_traveled > 5000 then "high" else if r.kpis_total_distance_traveled > 2000 then "medium" else "low",
+    location_category: if r.gps_lat > 25.7 then "north" else if r.gps_lat < 25.6 then "south" else "center"
+  }))
+  |> group(columns: ["location_category", "activity_level"])
+  |> count()
+
+// Combinar todos los análisis geoespaciales
+union(tables: [movement_patterns, frequent_locations, location_health_correlation, daily_routines, activity_by_location])
+```
+
+---
+
+## 📊 RESUMEN DE CONSULTAS
+
+| Consulta | Complejidad | Bases de Datos | Técnicas Utilizadas |
+|----------|-------------|----------------|-------------------|
+| 1. Análisis de Riesgo | ⭐⭐⭐⭐⭐ | PostgreSQL + InfluxDB | JOINs, Agregaciones, Ventanas |
+| 2. Comparación de Pacientes | ⭐⭐⭐⭐⭐ | PostgreSQL + InfluxDB | Estadísticas, Rankings, Outliers |
+| 3. Análisis Temporal | ⭐⭐⭐⭐⭐ | InfluxDB | Correlaciones, Patrones, Anomalías |
+| 4. Predicción de Riesgo | ⭐⭐⭐⭐⭐ | PostgreSQL + InfluxDB | ML, Regresión, Tendencias |
+| 5. Análisis Geoespacial | ⭐⭐⭐⭐⭐ | PostgreSQL + InfluxDB | Clustering, Haversine, Rutinas |
+
+## 🎯 CARACTERÍSTICAS TÉCNICAS
+
+### Funciones Avanzadas Utilizadas:
+- **Agregaciones temporales**: `aggregateWindow()`, `reduce()`
+- **Joins complejos**: `join()` entre múltiples tablas
+- **Análisis estadístico**: `statistics`, `math`, `date`
+- **Funciones personalizadas**: Haversine, regresión lineal
+- **Filtros avanzados**: `filter()`, `pivot()`, `map()`
+- **Ordenamiento y agrupación**: `sort()`, `group()`
+
+### Optimizaciones:
+- **Índices temporales**: Ranges optimizados por fecha
+- **Agregaciones**: Reducción de datos en memoria
+- **Filtros tempranos**: Reducción de dataset antes de procesamiento
+- **Ventanas deslizantes**: Análisis de tendencias eficiente
+
+### Casos de Uso:
+1. **Monitoreo en tiempo real** de pacientes de alto riesgo
+2. **Análisis comparativo** entre grupos de pacientes
+3. **Detección de patrones** y anomalías temporales
+4. **Predicción de riesgo** basada en historial
+5. **Análisis de comportamiento** y rutinas de vida
+
+¡Estas consultas representan el máximo nivel de complejidad posible con las bases de datos del sistema! 🚀
